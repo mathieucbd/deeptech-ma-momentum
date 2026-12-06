@@ -1,134 +1,108 @@
-# Deeptech M&A deal flow vs thematic ETF returns
+# Predicting deeptech sector returns from M&A deal flow
 
-**Status: closed. Dropped on measured results.** After correcting two bugs in the first version, no test finds predictive content: no p-value survives a multiple-testing correction, and the cross-sectional signal is indistinguishable from zero.
+When acquirers pile into a technology (robotics, batteries, offshore wind), do listed companies in that sector outperform afterwards? This project builds a deeptech sector taxonomy from 38,655 M&A deals with text embeddings and an LLM, then tests whether a sector's deal flow predicts its future returns, using thematic ETFs as the tradable proxy for each sector.
 
-## 1. Question
+**Short answer: no.** Once two bugs in the first version were fixed, no test survives a multiple-testing correction, and the cross-sectional signal is indistinguishable from zero. The project is closed.
 
-Does M&A deal flow in deeptech, grouped into sectors, lead the returns of the thematic ETFs that track those sectors? Example: does a rise in robotics deal value in month t predict BOTZ returns in month t+1 or later?
+| | |
+|---|---|
+| **Data** | 38,655 Capital IQ deals ≥ $50m, 2018 to mid-2025 (licensed, not included) · sector returns proxied by 15 thematic ETFs, monthly, 2018 to 2023 |
+| **Taxonomy** | OpenAI embeddings → UMAP → HDBSCAN → Gemini cluster labels → 17 deeptech sectors, 7,278 deals |
+| **Tests** | Granger causality per ETF, monthly cross-sectional IC and long/short |
+| **Result** | 0 of 1,890 Granger tests survive correction · best cross-sectional IC 0.025 (t = 0.78) |
+| **Stack** | Python, Polars, statsmodels, scipy, umap-learn, hdbscan, uv |
 
-## 2. Data
+---
 
-- **Deals.** Capital IQ M&A export provided by a client: 38,655 deals with a total transaction value of at least $50m, announced from January 2018 to July 2025. Licensed, not included. Schema and expected files are in [`data/README.md`](data/README.md).
-- **ETFs.** 17 sectors map to 16 thematic ETFs: SOXX, BOTZ, ITA, LIT, ARKG, AIQ, SNSR, IYZ, PRNT, GRID, KRBN, HYDR, FAN, IYJ, XLB, TMET. Monthly adjusted closes from Yahoo Finance, 2018 to 2023.
-  - **TMET** has no price data in the window and drops out, so 15 ETFs are tested.
-  - **KRBN** starts trading in 2020-07 and **HYDR** in 2021-07, so they have shorter histories.
-  - **XLB** (broad materials) proxies two sectors.
-- **Public aggregates.** Monthly deal value and deal count per sector, ETF returns and the aligned features are in [`data/public/`](data/public/). The tests rerun from these files without the licensed data.
+## From deal descriptions to sectors
 
-## 3. Pipeline
+Each deal has a free-text description in Capital IQ. Combined with the target and buyer names, it becomes one embedding per deal. Clustering those embeddings groups deals by what the companies actually do, and an LLM names each cluster.
 
 ```mermaid
 flowchart LR
-    A["38,655 deals<br/>Capital IQ"] --> B["Text embeddings<br/>target + buyer + description<br/>1536-d"]
-    B --> C["UMAP<br/>50-d, cosine"]
-    C --> D["HDBSCAN<br/>45 clusters<br/>12,536 noise"]
-    D --> E["LLM zero-shot<br/>cluster labels"]
+    A["38,655 deals"] --> B["Embeddings<br/>1536-d"]
+    B --> C["UMAP<br/>50-d"]
+    C --> D["HDBSCAN<br/>45 clusters"]
+    D --> E["LLM labels"]
     E --> F["17 deeptech sectors<br/>7,278 deals"]
-    F --> G["Monthly deal value<br/>and count per ETF"]
-    G --> H["Granger and<br/>cross-sectional tests"]
+    F --> G["Monthly deal flow<br/>per ETF"]
+    G --> H["Tests"]
 ```
 
-| Step | Notebook / module | Detail |
-|---|---|---|
-| Cleaning | `1.0` | Column renaming, types, USD values. Drops rows missing date, value, target or buyer. |
-| Embeddings, clustering, labels | `2.1` | One text per deal (target, buyer, Capital IQ description) embedded with OpenAI `text-embedding-3-small` (1536 dimensions). Standardized, UMAP to 50 dimensions, HDBSCAN (`min_cluster_size=100`): 45 clusters and 12,536 noise deals. Gemini 2.5 Flash labels all clusters in one call, from 10 sampled deals per cluster. |
-| Taxonomy | `2.1`, `2.2` | 17 clusters get a deeptech sector (7,278 deals, 18.8% of the sample). 27 clusters are labelled non-deeptech (18,664 deals). One cluster of 177 deals came back unlabelled and counts as noise. |
-| Monthly series | `3.1` | Deal value and count per sector and month |
-| Features | `3.2`, `src/features.py` | Deal value over trailing 1, 3 and 6-month windows ending at month t, differenced, per-ETF z-score |
-| Tests | `3.3`, `4.0`, `src/granger_rerun.py` | See below |
+Of the 45 clusters, 17 are deeptech sectors. Each sector's returns are proxied by the closest thematic ETF (robotics by BOTZ, semiconductors by SOXX, offshore wind by FAN, and so on). 27 clusters are other industries, and about a third of deals are too diffuse to cluster.
 
-Data handling is in Polars. Statistical tests use statsmodels and scipy.
+![17 deeptech sectors in embedding space](results/figures/sector_map.png)
 
-![Sector map](results/figures/sector_map.png)
+*Each panel highlights one sector's deals against all others. The blobs are tight by construction (each sector is one cluster), so the map shows where sectors sit, not that the labels are right.*
 
-Each sector is a single HDBSCAN cluster, so the tight blobs above follow from how the taxonomy was built. They show where the sectors sit in embedding space. They are not independent evidence that the labels are right.
+## Results
 
-## 4. Results
+The signal is the change in a sector's deal value (or deal count), known at the end of month t. The target is the sector's return, through its ETF, in the following months.
 
-**Verdict: no evidence of predictive content after correction.**
+**Granger tests.** If deal flow has no predictive content, about 5% of tests still come out below p = 0.05 by chance. That is roughly what happens, and nothing survives a correction for the number of tests run.
 
-Granger tests (ssr F-test, lags 1 to 6). Under the null, 5% of tests fall below p = 0.05 by chance.
-
-| Test | Tests | p < 0.05 | Expected by chance | Survive BH (FDR 5%) | Survive Holm (5%) | Min p |
-|---|---:|---:|---:|---:|---:|---:|
-| A. Original grid, call fixed, first-version features | 810 | 19 | 40.5 | 0 | 0 | 0.0068 |
-| A. Original grid, call fixed, trailing-window features | 810 | 20 | 40.5 | 0 | 0 | 0.0059 |
-| B. Clean test, 3 signals pooled | 270 | 17 | 13.5 | 0 | 0 | 0.0018 |
-| B. `logvalue_3m_vs_12m` | 90 | 9 | 4.5 | 0 | 0 | 0.0018 |
-| B. `dlogvalue_1m` | 90 | 8 | 4.5 | 0 | 0 | 0.0100 |
-| B. `count_3m_vs_12m` | 90 | 0 | 4.5 | 0 | 0 | 0.0516 |
-
-- **A** reruns the grid of the first version: 3 feature windows x 3 return horizons (1, 3, 6 months) x 6 lags x 15 ETFs. The 3- and 6-month return targets overlap month to month, which makes their p-values unreliable. The first-version row reproduces the first version's grid with the call fixed. The trailing-window row uses the corrected features.
-- **B** is the clean test. Each signal is known at the end of month t, and the target is the 1-month ETF return, so targets do not overlap. Signals:
-  - `dlogvalue_1m`: monthly change in log deal value;
-  - `logvalue_3m_vs_12m`: 3-month minus 12-month mean of log deal value;
-  - `count_3m_vs_12m`: the same on deal counts.
-
-  16 of the 17 raw hits are in two ETFs, FAN and BOTZ, on neighbouring lags of the same series, so they are not independent. The best result is `logvalue_3m_vs_12m` → FAN at lag 2, p = 0.0018. That is above the smallest Holm threshold of 0.05 / 270 = 0.00019.
-
-Cross-section: each month, rank the 15 ETFs on the signal and compare with the next month's return.
-
-| Signal | Months | Mean IC | IC t-stat | Tercile long/short gross Sharpe |
+| Test | Tests | p < 0.05 | Expected by chance | Survive correction |
 |---|---:|---:|---:|---:|
-| `logvalue_3m_vs_12m` | 60 | 0.025 | 0.78 | 0.38 |
-| `dlogvalue_1m` | 65 | 0.025 | 0.73 | 0.22 |
-| `count_3m_vs_12m` | 60 | -0.003 | -0.07 | -0.32 |
+| Clean test: 3 signals, 1-month returns, lags 1 to 6 | 270 | 17 | 13.5 | 0 |
+| Original grid, corrected features | 810 | 20 | 40.5 | 0 |
+| Original grid, first-version features | 810 | 19 | 40.5 | 0 |
 
-The Sharpe ratios are before costs, over five years. A Sharpe ratio estimated from five years of data has a standard error of about 0.45, so none of these differ from zero.
+![p-values of the clean test](results/figures/test_b_pvalues.png)
 
-How strong are these claims?
-- **Strong:** no result survives multiple-testing correction, and raw hit counts are at or near chance.
-- **Weak:** "deal flow has no effect". With about 65 monthly observations per ETF, the tests can only detect large effects. A small lead would go unnoticed.
+*Under no effect, p-values are uniform. There is no pile-up near zero.*
 
-## 5. What went wrong in the first version
+The few low p-values cluster in two ETFs (FAN and BOTZ) on neighbouring lags of the same series, so they are one or two weak leads, not 16 pieces of evidence. The best one (p = 0.0018) is about ten times above the Holm threshold for 270 tests.
 
-1. **The Granger step never produced a p-value.** `statsmodels.tsa.stattools.grangercausalitytests` expects a two-column array `[y, x]` and builds the lags itself. The code passed `y` plus six pre-lagged copies of `x`. All 144 runs failed: 126 with "wrong shape for coefs" and 18 with "insufficient observations". The results file was empty.
-2. **The 3- and 6-month features leaked future deals.** They were built from calendar buckets labelled at the start of each period, then left-joined onto monthly rows with missing values filled with 0. The October row therefore held October to December deal value, and the next two rows held 0. With one lag, the November row saw December deals. The look-ahead was up to 2 months for the 3-month feature and 5 months for the 6-month feature. The fix uses trailing sums ending at month t. `tests/test_features.py` checks that the feature at month t changes only with deals dated t or earlier.
-3. **The XGBoost step never ran.** A direction classifier on the pooled monthly rows crashed at the train/test split, a Polars date compared with a string, and never produced an accuracy number. It was dropped and is not in the repo. The data could not support it: 809 pooled, cross-correlated rows and a 2022 to 2023 test window covering a single market regime.
+**Cross-section.** Each month, rank the 15 ETFs on the signal and compare with next month's return.
 
-## 6. Design limits
+| Signal | Mean IC | t-stat | Long/short Sharpe (gross) |
+|---|---:|---:|---:|
+| 3-month vs 12-month deal value | 0.025 | 0.78 | 0.38 |
+| Monthly change in deal value | 0.025 | 0.73 | 0.22 |
+| 3-month vs 12-month deal count | −0.003 | −0.07 | −0.32 |
 
-These limits apply even after the fixes:
+With five years of data, a Sharpe ratio has a standard error of about 0.45, so none of these differ from zero, and they are before costs.
 
-- **Look-ahead in the taxonomy.** Embeddings, UMAP, HDBSCAN and the LLM labels were fit on the full 2018 to 2025 sample. The sector a 2019 deal belongs to was decided with knowledge of 2024 deals.
-- **Deal status as of the export date.** The export has no withdrawn or terminated deals, so the sample is conditioned on outcomes that were not known at announcement.
-- **Too many tests for the sample.** About 65 monthly observations per ETF, against hundreds of tests.
-- **Mapping mismatch.** M&A targets are mostly private companies or small caps that the ETFs do not hold. A sector-level deal count says little about the ETF's holdings.
-- **Mega-deals dominate deal value.** The mean deal is $598m against a median of $150m, so a single large deal moves a sector-month.
-- **Unvalidated sector labels.** Each sector is one cluster labelled by one LLM call. Nobody checked the labels by hand.
-- **Full-sample z-score.** The feature z-score uses the full-sample mean and standard deviation. This does not change a Granger F-test (an affine transform of x), but it would leak into any pooled ML model.
-- **Frozen prices.** ETF returns come from a single Yahoo Finance download, frozen in `data/public/`. Adjusted prices are revised over time, so a new download gives slightly different numbers.
+**How far the conclusion goes.** The strong claim is that there is no detectable signal: nothing survives correction and hit counts sit at chance. The weak claim would be that deal flow has no effect at all. With about 65 monthly observations per ETF, these tests only catch large effects.
 
-## 7. What a proper test would need
+## What went wrong in the first version
 
-1. A firm-level event study: acquirer and listed-target returns around announcement, in place of a sector-to-ETF mapping.
-2. A point-in-time taxonomy: clusters and labels fit only on deals known at each date.
-3. One pre-registered primary test (signal, horizon, lag) before looking at results.
-4. A multiple-testing correction on every secondary test.
-5. Only if that screen passes: a backtest net of transaction costs, with walk-forward validation.
+The first version never produced a test result. Rebuilding it showed why:
 
-## 8. Status
+1. **The Granger tests never ran.** `grangercausalitytests` expects a two-column `[y, x]` array and builds the lags itself. The code passed pre-lagged copies of `x`, and all 144 runs failed with shape errors. The results file was empty.
+2. **The 3- and 6-month features saw the future.** They came from calendar buckets labelled at the start of each period and joined onto monthly rows. The October row held October to December deals, so with one lag the November row already knew December. The fix uses trailing windows ending at month t, and [`tests/test_features.py`](tests/test_features.py) checks that changing future deals never moves a past feature.
+3. **The machine-learning step crashed** at the train/test split and was dropped. With 809 pooled, correlated rows and a two-year test window, it could not have shown much anyway.
 
-Closed. The project was dropped because the corrected tests found no predictive content. No further work is planned.
+## Why it would not work as built
 
-## 9. Reproduce
+Even with the bugs fixed, the design has limits:
+
+- **ETFs are a loose proxy for the sectors.** M&A targets are mostly private or small companies, while thematic ETFs hold large listed names, and two sectors share a broad materials fund (XLB).
+- **The taxonomy uses hindsight.** Clusters and labels were fit on the full 2018 to 2025 sample.
+- **The sample is small for the question.** About 65 months per ETF against hundreds of tests, and a few mega-deals dominate deal value (mean $598m, median $150m).
+- **Survivorship in the deal data.** The export has no withdrawn deals, and statuses are as of the export date.
+- **Labels are unchecked.** Each sector is one cluster named by one LLM call.
+
+A test worth running would be a firm-level event study around announcements (acquirer and listed target), with a point-in-time taxonomy and one primary hypothesis fixed in advance. A backtest net of costs comes only after that passes.
+
+## Run it
+
+The tests run from the aggregated monthly data in [`data/public/`](data/public/), without the licensed deal file.
 
 ```bash
 uv sync
-uv run python src/granger_rerun.py      # tests A, B, C from data/public/, writes results/*.csv
-uv run python tests/test_features.py    # no look-ahead in the trailing-window features
+uv run python src/granger_rerun.py     # all tests, writes results/*.csv
+uv run python tests/test_features.py   # look-ahead check on the features
 ```
 
-Notebooks, from the repo root:
-
-```bash
-uv run jupyter nbconvert --to notebook --execute --inplace notebooks/3_time_series_signal/3.2_feature_engineering.ipynb
-uv run jupyter nbconvert --to notebook --execute --inplace notebooks/3_time_series_signal/3.3_optimal_lag_determination.ipynb
-uv run jupyter nbconvert --to notebook --execute --inplace notebooks/4_validation/4.0_corrected_tests.ipynb
-```
-
-| Notebook | Runs from the repo alone? |
-|---|---|
-| `1.0`, `3.1`, `2.2` | No. They need the licensed export in `data/raw/` or `data/processed/` (see `data/README.md`). |
-| `2.1` | Not re-executed. It needs the licensed data and API keys, and re-running changes the LLM labels. Stored outputs are from its last run. |
-| `3.2`, `3.3`, `4.0` | Yes |
+| Path | What it is | Runs without licensed data |
+|---|---|:---:|
+| `notebooks/1_data_understanding/1.0` | Cleaning the Capital IQ export | |
+| `notebooks/2_llm_taxonomy/2.1` | Embeddings, clustering, LLM labels (paid APIs, not re-executed) | |
+| `notebooks/2_llm_taxonomy/2.2` | Sector map | |
+| `notebooks/3_time_series_signal/3.1` | Monthly deal flow per sector | |
+| `notebooks/3_time_series_signal/3.2` | Features aligned with ETF returns | ✓ |
+| `notebooks/3_time_series_signal/3.3` | Granger tests on the original grid | ✓ |
+| `notebooks/4_validation/4.0` | All corrected tests, with tables and figures | ✓ |
+| `src/` | Features, Granger helper, rerun script (✓), LLM and market-data tools | |
+| `data/README.md` | Schema of the licensed export and of the public files | |
