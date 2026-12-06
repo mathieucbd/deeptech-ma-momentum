@@ -16,7 +16,7 @@ SECTOR_COUNT_1MO = PUBLIC_DIR / "3.1_sector_count_1mo.csv"
 ETF_RETURNS = PUBLIC_DIR / "3.2_etf_returns_1mo.csv"
 FEATURES_MASTER = PUBLIC_DIR / "3.2_aligned_features_MASTER.csv"
 # Features of the first version (calendar 3mo/6mo buckets, look-ahead). Kept only to
-# reproduce test A of the corrected rerun.
+# run test A in granger_rerun.py on the first-version features.
 FEATURES_MASTER_V1 = PUBLIC_DIR / "3.2_aligned_features_MASTER_v1_lookahead.csv"
 
 RESULTS_DIR = REPO_ROOT / "results"

@@ -31,7 +31,7 @@ flowchart LR
 | Step | Notebook / module | Detail |
 |---|---|---|
 | Cleaning | `1.0` | Column renaming, types, USD values. Drops rows missing date, value, target or buyer. |
-| Embeddings, clustering, labels | `2.1` | One text per deal (target, buyer, Capital IQ description) embedded with OpenAI `text-embedding-3-small` (1536 dimensions). Standardized, UMAP to 50 dimensions, HDBSCAN (`min_cluster_size=100`): 45 clusters and 12,536 noise deals. Gemini 2.5 Flash labels each cluster from 50 sampled deals. |
+| Embeddings, clustering, labels | `2.1` | One text per deal (target, buyer, Capital IQ description) embedded with OpenAI `text-embedding-3-small` (1536 dimensions). Standardized, UMAP to 50 dimensions, HDBSCAN (`min_cluster_size=100`): 45 clusters and 12,536 noise deals. Gemini 2.5 Flash labels all clusters in one call, from 10 sampled deals per cluster. |
 | Taxonomy | `2.1`, `2.2` | 17 clusters get a deeptech sector (7,278 deals, 18.8% of the sample). 27 clusters are labelled non-deeptech (18,664 deals). One cluster of 177 deals came back unlabelled and counts as noise. |
 | Monthly series | `3.1` | Deal value and count per sector and month |
 | Features | `3.2`, `src/features.py` | Deal value over trailing 1, 3 and 6-month windows ending at month t, differenced, per-ETF z-score |
@@ -58,7 +58,7 @@ Granger tests (ssr F-test, lags 1 to 6). Under the null, 5% of tests fall below 
 | B. `dlogvalue_1m` | 90 | 8 | 4.5 | 0 | 0 | 0.0100 |
 | B. `count_3m_vs_12m` | 90 | 0 | 4.5 | 0 | 0 | 0.0516 |
 
-- **A** reruns the grid of the first version: 3 feature windows x 3 return horizons (1, 3, 6 months) x 6 lags x 15 ETFs. The 3- and 6-month return targets overlap month to month, which makes their p-values unreliable. The first-version row reproduces the October 2026 rerun. The trailing-window row uses the corrected features.
+- **A** reruns the grid of the first version: 3 feature windows x 3 return horizons (1, 3, 6 months) x 6 lags x 15 ETFs. The 3- and 6-month return targets overlap month to month, which makes their p-values unreliable. The first-version row reproduces the first version's grid with the call fixed. The trailing-window row uses the corrected features.
 - **B** is the clean test. Each signal is known at the end of month t, and the target is the 1-month ETF return, so targets do not overlap. Signals:
   - `dlogvalue_1m`: monthly change in log deal value;
   - `logvalue_3m_vs_12m`: 3-month minus 12-month mean of log deal value;
@@ -86,8 +86,6 @@ How strong are these claims?
 2. **The 3- and 6-month features leaked future deals.** They were built from calendar buckets labelled at the start of each period, then left-joined onto monthly rows with missing values filled with 0. The October row therefore held October to December deal value, and the next two rows held 0. With one lag, the November row saw December deals. The look-ahead was up to 2 months for the 3-month feature and 5 months for the 6-month feature. The fix uses trailing sums ending at month t. `tests/test_features.py` checks that the feature at month t changes only with deals dated t or earlier.
 3. **The XGBoost step never ran.** A direction classifier on the pooled monthly rows crashed at the train/test split, a Polars date compared with a string, and never produced an accuracy number. It was dropped and is not in the repo. The data could not support it: 809 pooled, cross-correlated rows and a 2022 to 2023 test window covering a single market regime.
 
-The first version's working notes called the Granger results "inconclusive due to sparse data". No test had run, so that conclusion came from a broken test, not from the data. The corrected tests above are the first real result.
-
 ## 6. Design limits
 
 These limits apply even after the fixes:
@@ -99,7 +97,7 @@ These limits apply even after the fixes:
 - **Mega-deals dominate deal value.** The mean deal is $598m against a median of $150m, so a single large deal moves a sector-month.
 - **Unvalidated sector labels.** Each sector is one cluster labelled by one LLM call. Nobody checked the labels by hand.
 - **Full-sample z-score.** The feature z-score uses the full-sample mean and standard deviation. This does not change a Granger F-test (an affine transform of x), but it would leak into any pooled ML model.
-- **Frozen prices.** ETF returns come from one Yahoo Finance download (November 2025). Adjusted prices are revised over time, so a new download gives slightly different numbers.
+- **Frozen prices.** ETF returns come from a single Yahoo Finance download, frozen in `data/public/`. Adjusted prices are revised over time, so a new download gives slightly different numbers.
 
 ## 7. What a proper test would need
 
@@ -132,5 +130,5 @@ uv run jupyter nbconvert --to notebook --execute --inplace notebooks/4_validatio
 | Notebook | Runs from the repo alone? |
 |---|---|
 | `1.0`, `3.1`, `2.2` | No. They need the licensed export in `data/raw/` or `data/processed/` (see `data/README.md`). |
-| `2.1` | Not re-executed. It needs the licensed data and API keys, and re-running changes the LLM labels. Outputs are from the original run. |
+| `2.1` | Not re-executed. It needs the licensed data and API keys, and re-running changes the LLM labels. Stored outputs are from its last run. |
 | `3.2`, `3.3`, `4.0` | Yes |

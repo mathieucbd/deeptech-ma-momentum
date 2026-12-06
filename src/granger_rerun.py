@@ -2,8 +2,8 @@
 
 A.  Original grid of the first version (3 feature windows x 3 return horizons x lags
     1-6), Granger call fixed. A_v1 runs on the first-version features (calendar
-    buckets with look-ahead) to reproduce the October 2026 numbers; A_fixed runs the
-    same grid on the trailing-window features.
+    buckets with look-ahead); A_fixed runs the same grid on the trailing-window
+    features.
 B.  Clean test: signals known at the end of month t, 1-month ETF return, lags 1-6.
     One-month returns do not overlap, unlike the 3m and 6m targets of grid A.
 C.  Cross-section: each month, rank ETFs on the signal at t and compare with the
@@ -31,6 +31,9 @@ GRID_X = ["Volume_MNA_Scaled_1mo", "Volume_MNA_Scaled_3mo", "Volume_MNA_Scaled_6
 GRID_Y = ["Returns_Target_1m", "Returns_Target_3m", "Returns_Target_6m"]
 LAST_FULL_DEAL_MONTH = "2025-06-01"  # July 2025 is a partial month in the export
 MIN_ETFS_PER_MONTH = 8
+# Decimals in the CSV outputs. Float noise between machines (~1e-15) then does not
+# change the files, so a rerun leaves git clean.
+CSV_DECIMALS = 6
 
 
 def summarise(name: str, df: pd.DataFrame) -> dict:
@@ -168,6 +171,12 @@ def run(args: argparse.Namespace) -> dict[str, pd.DataFrame]:
     )
 
 
+def write_results(results: dict[str, pd.DataFrame], out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    for name, df in results.items():
+        df.round(CSV_DECIMALS).to_csv(out / f"{name}.csv", index=False)
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="Corrected deal-flow vs ETF return tests.")
     ap.add_argument("--master-v1", type=Path, default=config.FEATURES_MASTER_V1)
@@ -182,9 +191,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 def main() -> None:
     args = parse_args()
     results = run(args)
-    args.out.mkdir(parents=True, exist_ok=True)
-    for name, df in results.items():
-        df.to_csv(args.out / f"{name}.csv", index=False)
+    write_results(results, args.out)
 
     pd.set_option("display.width", 200)
     print(results["summary_granger"].to_string(index=False))

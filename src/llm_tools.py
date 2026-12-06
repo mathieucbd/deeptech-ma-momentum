@@ -22,12 +22,10 @@ PROVIDER COMPARISON:
         - Best for: Cost-conscious projects, shorter texts
 """
 
-# --- Imports ---
 import os
 import time
 
 try:
-    # Load environment variables from a .env file if present
     from dotenv import load_dotenv
 
     load_dotenv()
@@ -37,9 +35,8 @@ except Exception:
 
 import polars as pl
 
-# --- Configuration ---
 # Set EMBEDDING_PROVIDER in your .env file to either "openai" or "gemini" (default: openai).
-# Previous default was "gemini" which produced noisy warnings when GEMINI_API_KEY was absent.
+# It selects the client for both the embeddings and the cluster labels.
 EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "openai").lower()
 
 
@@ -65,7 +62,6 @@ def _auto_fallback_provider(current: str) -> str:
 
 EMBEDDING_PROVIDER = _auto_fallback_provider(EMBEDDING_PROVIDER)
 
-# Initialize the appropriate client based on provider
 gemini_client = None
 openai_client = None
 
@@ -115,7 +111,6 @@ def generate_embeddings(texts: list[str]) -> list[list[float]]:
     max_retries = 5
     initial_delay = 1  # seconds
 
-    # Determine which provider to use
     if EMBEDDING_PROVIDER == "openai":
         if openai_client is None:
             print("ERROR: OpenAI client is not initialized. Set OPENAI_API_KEY in .env")
@@ -138,7 +133,6 @@ def generate_embeddings(texts: list[str]) -> list[list[float]]:
         for attempt in range(max_retries):
             try:
                 if EMBEDDING_PROVIDER == "openai":
-                    # OpenAI API call
                     response = openai_client.embeddings.create(
                         model=model,
                         input=text,
@@ -146,7 +140,6 @@ def generate_embeddings(texts: list[str]) -> list[list[float]]:
                     embedding_values = response.data[0].embedding
 
                 elif EMBEDDING_PROVIDER == "gemini":
-                    # Gemini API call
                     response = gemini_client.models.embed_content(
                         model=model,
                         contents=text,
@@ -158,10 +151,9 @@ def generate_embeddings(texts: list[str]) -> list[list[float]]:
                 if (i + 1) % 100 == 0:
                     print(f"  Progress: {i + 1}/{len(texts)} embeddings generated")
 
-                break  # Success, move to the next text
+                break
 
             except Exception as e:
-                # Implement exponential backoff on API errors
                 print(f"Error embedding text {i} (Attempt {attempt + 1}/{max_retries}): {e}")
                 if attempt < max_retries - 1:
                     time.sleep(delay)
@@ -170,9 +162,9 @@ def generate_embeddings(texts: list[str]) -> list[list[float]]:
                     print(
                         f"Failed to embed text after {max_retries} attempts. Skipping: {text[:50]}..."
                     )
-                    # Append a list of zeros if failed
+                    # A zero vector marks a failed text; 2.1 drops zero-norm rows.
                     embeddings.append([0.0] * default_dimension)
-                    break  # Failed permanently, move to next text in the list
+                    break
 
     return embeddings
 
@@ -186,18 +178,17 @@ def create_text_feature(df: pl.DataFrame) -> pl.DataFrame:
     - Gemini: 5000 chars (~2048 token limit for text-embedding-004)
     """
 
-    # Set character limit based on provider
     char_limit = 8000 if EMBEDDING_PROVIDER == "openai" else 5000
 
-    # 1. Clean the comments by replacing newlines/tabs with spaces
+    # Description on one line, truncated to the provider's input limit.
     df = df.with_columns(
         pl.col("comments")
-        .str.replace_all(r"[\n\t]", " ")  # Replace newlines and tabs
-        .str.slice(0, char_limit)  # Truncate based on provider
+        .str.replace_all(r"[\n\t]", " ")
+        .str.slice(0, char_limit)
         .alias("clean_comments")
     )
 
-    # 2. Combine all fields into one powerful text feature
+    # Text sent to the embedding model: target, buyer and description.
     df = df.with_columns(
         (
             pl.lit("Target: ")
@@ -287,7 +278,6 @@ def zero_shot_classify_cluster_sample(sample_texts: list[str]) -> str:
     ---
     """
 
-    # Use the configured provider
     if EMBEDDING_PROVIDER == "gemini" and gemini_client is not None:
         try:
             response = gemini_client.models.generate_content(
@@ -330,7 +320,6 @@ def batch_classify_clusters(
         e.g., {0: "Quantum Computing", 1: "Gene Therapy / CRISPR", ...}
     """
 
-    # Build the batch prompt
     prompt = """
     You are a highly specialized Deeptech M&A analyst working on a quantitative research project. Your task is to review transaction samples from **multiple statistically distinct clusters** and classify each cluster into its most specific deeptech sector.
 
@@ -390,7 +379,6 @@ def batch_classify_clusters(
     ### CLUSTER SAMPLES:
     """
 
-    # Add each cluster's samples to the prompt
     for cluster_id, texts in cluster_samples.items():
         prompt += f"\n--- CLUSTER {cluster_id} ---\n"
         prompt += f"Total samples available: {len(texts)}\n"
@@ -412,7 +400,6 @@ def batch_classify_clusters(
     IMPORTANT: Return ONLY the JSON object, with no markdown code blocks, no explanatory text, and no additional formatting.
     """
 
-    # Use the configured provider
     if EMBEDDING_PROVIDER == "gemini" and gemini_client is not None:
         try:
             response = gemini_client.models.generate_content(
@@ -421,17 +408,15 @@ def batch_classify_clusters(
             )
             result_text = response.text.strip()
 
-            # Parse JSON response
             import json
             import re
 
             # Remove markdown code blocks if present
             result_text = re.sub(r"```json\s*|\s*```", "", result_text).strip()
 
-            # Parse JSON
             result_json = json.loads(result_text)
 
-            # Convert string keys to integers
+            # JSON object keys are strings; cluster ids are ints.
             taxonomy_map = {int(k): v.strip().strip('"') for k, v in result_json.items()}
 
             return taxonomy_map
@@ -449,17 +434,15 @@ def batch_classify_clusters(
             )
             result_text = response.choices[0].message.content.strip()
 
-            # Parse JSON response
             import json
             import re
 
             # Remove markdown code blocks if present
             result_text = re.sub(r"```json\s*|\s*```", "", result_text).strip()
 
-            # Parse JSON
             result_json = json.loads(result_text)
 
-            # Convert string keys to integers
+            # JSON object keys are strings; cluster ids are ints.
             taxonomy_map = {int(k): v.strip().strip('"') for k, v in result_json.items()}
 
             return taxonomy_map

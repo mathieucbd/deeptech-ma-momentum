@@ -33,8 +33,8 @@ Everything from notebook 3.2 onward, and `src/granger_rerun.py`, runs from these
 |---|---|---|
 | `3.1_sector_value_1mo.csv` | 91 months, 2018-01 to 2025-07 | Total deal value (USD) per deeptech sector, one column per sector. July 2025 is a partial month. |
 | `3.1_sector_count_1mo.csv` | same | Number of deals per sector |
-| `3.2_etf_returns_1mo.csv` | 965 (Date, Ticker) | Returns over 1, 3 and 6 months ending at the row's month, from Yahoo Finance monthly adjusted closes downloaded in November 2025. 15 sector ETFs plus `^GSPC`, 2018-07 to 2023-12. |
+| `3.2_etf_returns_1mo.csv` | 965 (Date, Ticker) | Returns over 1, 3 and 6 months ending at the row's month, from Yahoo Finance monthly adjusted closes, downloaded once and frozen. 15 sector ETFs plus `^GSPC`, 2018-07 to 2023-12. |
 | `3.2_aligned_features_MASTER.csv` | 965 | Returns + deal-value features (trailing 1, 3 and 6-month sums, differenced, per-ETF z-score) |
-| `3.2_aligned_features_MASTER_v1_lookahead.csv` | 965 | Features of the first version, where the 3- and 6-month windows look ahead. Kept only to reproduce test A of the rerun. Do not use. |
+| `3.2_aligned_features_MASTER_v1_lookahead.csv` | 965 | Features of the first version, where the 3- and 6-month windows look ahead. Kept only for test A in `src/granger_rerun.py`. Do not use. |
 
 Dates are the first day of the month. A row dated 2020-03-01 holds deals announced in March 2020, or the return over March 2020 (close of February to close of March).
