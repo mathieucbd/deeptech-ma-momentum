@@ -14,10 +14,10 @@ PROVIDER COMPARISON:
         - Max input: 8191 tokens (~32,000 chars)
         - Cost: $0.02 per 1M tokens
         - Best for: Large datasets, longer texts
-    
+
     Gemini (text-embedding-004):
         - Dimensions: 768
-        - Max input: 2048 tokens (~8,000 chars)  
+        - Max input: 2048 tokens (~8,000 chars)
         - Cost: Free tier available
         - Best for: Cost-conscious projects, shorter texts
 """
@@ -25,11 +25,11 @@ PROVIDER COMPARISON:
 # --- Imports ---
 import os
 import time
-from typing import Optional
 
 try:
     # Load environment variables from a .env file if present
     from dotenv import load_dotenv
+
     load_dotenv()
 except Exception:
     # dotenv is optional; ignore if unavailable
@@ -41,6 +41,7 @@ import polars as pl
 # Set EMBEDDING_PROVIDER in your .env file to either "openai" or "gemini" (default: openai).
 # Previous default was "gemini" which produced noisy warnings when GEMINI_API_KEY was absent.
 EMBEDDING_PROVIDER = os.getenv("EMBEDDING_PROVIDER", "openai").lower()
+
 
 def _auto_fallback_provider(current: str) -> str:
     """If the selected provider lacks required credentials, fallback intelligently.
@@ -61,6 +62,7 @@ def _auto_fallback_provider(current: str) -> str:
         return "gemini"
     return current
 
+
 EMBEDDING_PROVIDER = _auto_fallback_provider(EMBEDDING_PROVIDER)
 
 # Initialize the appropriate client based on provider
@@ -70,10 +72,13 @@ openai_client = None
 if EMBEDDING_PROVIDER == "gemini":
     gemini_key = os.getenv("GEMINI_API_KEY")
     if not gemini_key:
-        print("ERROR: EMBEDDING_PROVIDER='gemini' but GEMINI_API_KEY is not set. Set GEMINI_API_KEY or switch EMBEDDING_PROVIDER to 'openai'.")
+        print(
+            "ERROR: EMBEDDING_PROVIDER='gemini' but GEMINI_API_KEY is not set. Set GEMINI_API_KEY or switch EMBEDDING_PROVIDER to 'openai'."
+        )
     else:
         try:
             from google import genai
+
             gemini_client = genai.Client(api_key=gemini_key)
             print("✓ Using Gemini API for embeddings")
         except Exception as e:
@@ -81,10 +86,13 @@ if EMBEDDING_PROVIDER == "gemini":
 elif EMBEDDING_PROVIDER == "openai":
     openai_key = os.getenv("OPENAI_API_KEY")
     if not openai_key:
-        print("ERROR: EMBEDDING_PROVIDER='openai' but OPENAI_API_KEY is not set. Set OPENAI_API_KEY or switch EMBEDDING_PROVIDER to 'gemini'.")
+        print(
+            "ERROR: EMBEDDING_PROVIDER='openai' but OPENAI_API_KEY is not set. Set OPENAI_API_KEY or switch EMBEDDING_PROVIDER to 'gemini'."
+        )
     else:
         try:
             from openai import OpenAI
+
             openai_client = OpenAI(api_key=openai_key)
             print("✓ Using OpenAI API for embeddings")
         except Exception as e:
@@ -96,17 +104,17 @@ else:
 def generate_embeddings(texts: list[str]) -> list[list[float]]:
     """
     Generates vector embeddings for a list of text documents.
-    
+
     Supports both OpenAI and Gemini APIs. Set EMBEDDING_PROVIDER environment variable:
     - "openai" (default): Uses text-embedding-3-small (1536 dims, up to 8191 tokens)
     - "gemini": Uses text-embedding-004 (768 dims, up to 2048 tokens)
-    
+
     Implements exponential backoff for handling API rate limits.
     """
     embeddings = []
     max_retries = 5
     initial_delay = 1  # seconds
-    
+
     # Determine which provider to use
     if EMBEDDING_PROVIDER == "openai":
         if openai_client is None:
@@ -126,7 +134,7 @@ def generate_embeddings(texts: list[str]) -> list[list[float]]:
 
     for i, text in enumerate(texts):
         delay = initial_delay
-        
+
         for attempt in range(max_retries):
             try:
                 if EMBEDDING_PROVIDER == "openai":
@@ -136,7 +144,7 @@ def generate_embeddings(texts: list[str]) -> list[list[float]]:
                         input=text,
                     )
                     embedding_values = response.data[0].embedding
-                    
+
                 elif EMBEDDING_PROVIDER == "gemini":
                     # Gemini API call
                     response = gemini_client.models.embed_content(
@@ -144,68 +152,79 @@ def generate_embeddings(texts: list[str]) -> list[list[float]]:
                         contents=text,
                     )
                     embedding_values = response.embeddings[0].values
-                
+
                 embeddings.append(embedding_values)
-                
+
                 if (i + 1) % 100 == 0:
                     print(f"  Progress: {i + 1}/{len(texts)} embeddings generated")
-                
+
                 break  # Success, move to the next text
-                
+
             except Exception as e:
                 # Implement exponential backoff on API errors
-                print(f"Error embedding text {i} (Attempt {attempt+1}/{max_retries}): {e}")
+                print(f"Error embedding text {i} (Attempt {attempt + 1}/{max_retries}): {e}")
                 if attempt < max_retries - 1:
                     time.sleep(delay)
                     delay *= 2  # Exponential backoff
                 else:
-                    print(f"Failed to embed text after {max_retries} attempts. Skipping: {text[:50]}...")
+                    print(
+                        f"Failed to embed text after {max_retries} attempts. Skipping: {text[:50]}..."
+                    )
                     # Append a list of zeros if failed
-                    embeddings.append([0.0] * default_dimension) 
-                    break # Failed permanently, move to next text in the list
+                    embeddings.append([0.0] * default_dimension)
+                    break  # Failed permanently, move to next text in the list
 
     return embeddings
+
 
 def create_text_feature(df: pl.DataFrame) -> pl.DataFrame:
     """
     Creates the combined text feature for embedding by concatenating relevant columns.
-    
+
     Truncation limits based on provider:
     - OpenAI: 8000 chars (~8191 token limit for text-embedding-3-small)
     - Gemini: 5000 chars (~2048 token limit for text-embedding-004)
     """
-    
+
     # Set character limit based on provider
     char_limit = 8000 if EMBEDDING_PROVIDER == "openai" else 5000
-    
+
     # 1. Clean the comments by replacing newlines/tabs with spaces
     df = df.with_columns(
         pl.col("comments")
-        .str.replace_all(r"[\n\t]", " ") # Replace newlines and tabs
-        .str.slice(0, char_limit)        # Truncate based on provider
+        .str.replace_all(r"[\n\t]", " ")  # Replace newlines and tabs
+        .str.slice(0, char_limit)  # Truncate based on provider
         .alias("clean_comments")
     )
-    
+
     # 2. Combine all fields into one powerful text feature
     df = df.with_columns(
         (
-            pl.lit("Target: ") + pl.col("target_name") + pl.lit(". ") +
-            pl.lit("Buyer: ") + pl.col("buyer_name") + pl.lit(". ") +
-            pl.lit("Rationale: ") + pl.col("clean_comments")
+            pl.lit("Target: ")
+            + pl.col("target_name")
+            + pl.lit(". ")
+            + pl.lit("Buyer: ")
+            + pl.col("buyer_name")
+            + pl.lit(". ")
+            + pl.lit("Rationale: ")
+            + pl.col("clean_comments")
         ).alias("embedding_text")
     )
-    
+
     return df.drop("clean_comments")
 
 
 def zero_shot_classify_cluster_sample(sample_texts: list[str]) -> str:
     """
-    Uses LLM to perform zero-shot classification on sample texts 
+    Uses LLM to perform zero-shot classification on sample texts
     from a cluster to determine the deeptech sector name.
-    
+
     Uses the same provider as EMBEDDING_PROVIDER configuration.
     """
-    
+    # Joined outside the f-string: a backslash inside an f-string expression is a
+    # syntax error before Python 3.12.
+    samples_block = "\n".join(sample_texts)
+
     prompt = f"""
     You are a highly specialized Deeptech M&A analyst working on a quantitative research project. Your task is to review the provided transaction samples from a **statistically distinct cluster** (meaning it represents a unique transaction theme).
 
@@ -264,22 +283,22 @@ def zero_shot_classify_cluster_sample(sample_texts: list[str]) -> str:
 
     Transaction Sample Descriptions:
     ---
-    {'\n'.join(sample_texts)}
+    {samples_block}
     ---
     """
-    
+
     # Use the configured provider
     if EMBEDDING_PROVIDER == "gemini" and gemini_client is not None:
         try:
             response = gemini_client.models.generate_content(
-                model='gemini-2.5-flash-preview-09-2025',
+                model="gemini-2.5-flash-preview-09-2025",
                 contents=prompt,
             )
             return response.text.strip()
         except Exception as e:
             print(f"Error during Gemini classification: {e}")
             return "CLASSIFICATION_FAILED_API_ERROR"
-    
+
     elif EMBEDDING_PROVIDER == "openai" and openai_client is not None:
         try:
             response = openai_client.chat.completions.create(
@@ -291,24 +310,26 @@ def zero_shot_classify_cluster_sample(sample_texts: list[str]) -> str:
         except Exception as e:
             print(f"Error during OpenAI classification: {e}")
             return "CLASSIFICATION_FAILED_API_ERROR"
-    
+
     return "CLASSIFICATION_FAILED_NO_API_CLIENT"
 
 
-def batch_classify_clusters(cluster_samples: dict[int, list[str]], samples_per_cluster: int = 10) -> dict[int, str]:
+def batch_classify_clusters(
+    cluster_samples: dict[int, list[str]], samples_per_cluster: int = 10
+) -> dict[int, str]:
     """
     Batch classifies multiple clusters in a single API call for improved consistency and efficiency.
-    
+
     Args:
         cluster_samples: Dictionary mapping cluster_id -> list of sample texts
                         e.g., {0: ["text1", "text2", ...], 1: ["text3", ...], ...}
         samples_per_cluster: Number of samples to include per cluster in the prompt (default: 10)
-    
+
     Returns:
         Dictionary mapping cluster_id -> sector name
         e.g., {0: "Quantum Computing", 1: "Gene Therapy / CRISPR", ...}
     """
-    
+
     # Build the batch prompt
     prompt = """
     You are a highly specialized Deeptech M&A analyst working on a quantitative research project. Your task is to review transaction samples from **multiple statistically distinct clusters** and classify each cluster into its most specific deeptech sector.
@@ -368,7 +389,7 @@ def batch_classify_clusters(cluster_samples: dict[int, list[str]], samples_per_c
 
     ### CLUSTER SAMPLES:
     """
-    
+
     # Add each cluster's samples to the prompt
     for cluster_id, texts in cluster_samples.items():
         prompt += f"\n--- CLUSTER {cluster_id} ---\n"
@@ -377,7 +398,7 @@ def batch_classify_clusters(cluster_samples: dict[int, list[str]], samples_per_c
         for i, text in enumerate(texts[:samples_per_cluster], 1):
             prompt += f"{i}. {text}\n"
         prompt += "\n"
-    
+
     prompt += """
     ### RESPONSE FORMAT:
     Return a JSON object mapping cluster IDs to sector names:
@@ -390,35 +411,35 @@ def batch_classify_clusters(cluster_samples: dict[int, list[str]], samples_per_c
     
     IMPORTANT: Return ONLY the JSON object, with no markdown code blocks, no explanatory text, and no additional formatting.
     """
-    
+
     # Use the configured provider
     if EMBEDDING_PROVIDER == "gemini" and gemini_client is not None:
         try:
             response = gemini_client.models.generate_content(
-                model='gemini-2.5-flash-preview-09-2025',
+                model="gemini-2.5-flash-preview-09-2025",
                 contents=prompt,
             )
             result_text = response.text.strip()
-            
+
             # Parse JSON response
             import json
             import re
-            
+
             # Remove markdown code blocks if present
-            result_text = re.sub(r'```json\s*|\s*```', '', result_text).strip()
-            
+            result_text = re.sub(r"```json\s*|\s*```", "", result_text).strip()
+
             # Parse JSON
             result_json = json.loads(result_text)
-            
+
             # Convert string keys to integers
             taxonomy_map = {int(k): v.strip().strip('"') for k, v in result_json.items()}
-            
+
             return taxonomy_map
-            
+
         except Exception as e:
             print(f"❌ Batch classification failed with Gemini: {e}")
             return {cid: "CLASSIFICATION_FAILED_API_ERROR" for cid in cluster_samples.keys()}
-    
+
     elif EMBEDDING_PROVIDER == "openai" and openai_client is not None:
         try:
             response = openai_client.chat.completions.create(
@@ -427,25 +448,25 @@ def batch_classify_clusters(cluster_samples: dict[int, list[str]], samples_per_c
                 temperature=0,
             )
             result_text = response.choices[0].message.content.strip()
-            
+
             # Parse JSON response
             import json
             import re
-            
+
             # Remove markdown code blocks if present
-            result_text = re.sub(r'```json\s*|\s*```', '', result_text).strip()
-            
+            result_text = re.sub(r"```json\s*|\s*```", "", result_text).strip()
+
             # Parse JSON
             result_json = json.loads(result_text)
-            
+
             # Convert string keys to integers
             taxonomy_map = {int(k): v.strip().strip('"') for k, v in result_json.items()}
-            
+
             return taxonomy_map
-            
+
         except Exception as e:
             print(f"❌ Batch classification failed with OpenAI: {e}")
             return {cid: "CLASSIFICATION_FAILED_API_ERROR" for cid in cluster_samples.keys()}
-    
+
     print("❌ No API client available for batch classification")
     return {cid: "CLASSIFICATION_FAILED_NO_API_CLIENT" for cid in cluster_samples.keys()}
