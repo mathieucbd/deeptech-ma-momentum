@@ -69,7 +69,7 @@ With five years of data, a Sharpe ratio has a standard error of about 0.45, so n
 
 The first version never produced a test result. Rebuilding it showed why:
 
-1. **The Granger tests never ran.** `grangercausalitytests` expects a two-column `[y, x]` array and builds the lags itself. The code passed pre-lagged copies of `x`, and all 144 runs failed with shape errors. The results file was empty.
+1. **The Granger tests never ran.** `grangercausalitytests` expects a two-column `[y, x]` array and builds the lags itself. The code passed pre-lagged copies of `x`, and all 144 runs failed: 126 with "wrong shape for coefs", 18 with "insufficient observations". The results file was empty.
 2. **The 3- and 6-month features saw the future.** They came from calendar buckets labelled at the start of each period and joined onto monthly rows. The October row held October to December deals, so with one lag the November row already knew December. The fix uses trailing windows ending at month t, and [`tests/test_features.py`](tests/test_features.py) checks that changing future deals never moves a past feature.
 3. **The machine-learning step crashed** at the train/test split and was dropped. With 809 pooled, correlated rows and a two-year test window, it could not have shown much anyway.
 
