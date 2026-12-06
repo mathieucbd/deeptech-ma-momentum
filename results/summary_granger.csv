@@ -1,0 +1,7 @@
+test,n_tests,raw_p05,expected_null,binom_p_excess,bh_fdr05,holm05,min_p
+"A_v1: original grid, v1 features, call fixed",810,19,40.5,1.0,0,0,0.0068
+"A_fixed: original grid, trailing-window features",810,20,40.5,1.0,0,0,0.0059
+B: count_3m_vs_12m -> 1m return,90,0,4.5,1.0,0,0,0.0516
+B: dlogvalue_1m -> 1m return,90,8,4.5,0.081,0,0,0.01
+B: logvalue_3m_vs_12m -> 1m return,90,9,4.5,0.036,0,0,0.0018
+B: all signals pooled,270,17,13.5,0.197,0,0,0.0018
