@@ -1,19 +1,22 @@
-# Virtual Environment
+# Virtual environment and secrets
 .venv/
 env/
 .env
 
-# Python Artifacts
+# Python artifacts
 *.pyc
 __pycache__/
+.ruff_cache/
 
-# Data
+# Data: licensed Capital IQ export and every deal-level derivative stay local.
+# Only the aggregated monthly series in data/public/ are committed.
 data/raw/*
 data/processed/*
 data/outputs/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+!data/outputs/.gitkeep
 
-# VS Code
+# Editors and notebooks
 .vscode/
-
-# Notebooks
 .ipynb_checkpoints/
